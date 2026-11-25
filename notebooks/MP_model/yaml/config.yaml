@@ -32,10 +32,10 @@ constants:
   deg2met: 111319.5
   deglatT: 72302 #deglatT == latT*deg2met
   kh: 1.5
-  rho_hb: 1150  #density hetbac vibrio
+  rho_hb: 1070  #density hetbac vibrio
   rho_ph: 1100 #density diatoms
-  V_hb: 7.47e-19 #volume single cell hetbac vibrio
-  V_ph: 5.0e-15  #density diatoms Look for references
+  V_hb: 5.24e-19 #volume single cell hetbac vibrio
+  V_ph: 5.24e-16  #density diatoms Look for references
   gravity: 9.81 #gravity accelation
   biol_dt: 3600 #s dt for updating at larger dt
   dyn_dt: 90 #s dt for updating at larger dt
@@ -43,10 +43,11 @@ constants:
   N_hb_cell: 2.5e+12 # hbac per mmolN
   N_ph_cell: 1.0e+9 # diat per mmolN
   r_hbac: 5.0e-7 #equiv vibrio radio
-  r_phyt: 4.0e-6  #equiv diat radio
-  vs_hbac: 1.0e-8 #sinking velocity hbac
-  vs_diat: 3.5e-6 #sinking velocity diatoms
+  r_phyt: 5.0e-6  #equiv diat radio
+  vs_hbac: 5.6e-9 #sinking velocity hbac
+  vs_diat: 6.5e-6 #sinking velocity diatoms
   resusp_h: 1.0 #mean resuspension height [m]
+  wind_draft: 0.03 #% of wind speed
 
 cs:
   depth: 40

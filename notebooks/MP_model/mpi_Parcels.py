@@ -322,7 +322,7 @@ def mpi_Parcels(config='config.yaml', runtime=None, outputdt=None,
     t0 = time.perf_counter()
     
     pset.execute(
-        [vert_mix,Advection,horz_mix,Stokes_Windage,LandCheck,Biofouling_ws,Buoyancy,export,KeepInOcean,CheckOutOfBounds,*extra_kernels],
+        [vert_mix,Advection,horz_mix,Stokes_Windage,LandCheck,Biofouling_ws,Buoyancy,export,KeepInOcean,CheckOutOfBounds,DeleteInactive,*extra_kernels],
         runtime=runtime if runtime is not None else duration,
         dt=timedelta(seconds=dt),
         output_file=pset.ParticleFile(name=outfile, outputdt=timedelta(hours=odt),chunks=(int(1e4), 1)))

@@ -3,10 +3,10 @@ def vert_mix(particle,fieldset,time):
     if particle.status==1:
         ssh = fieldset.sossheig[time, particle.depth, particle.lat, particle.lon,particle] #SSH(t)
         td = fieldset.totaldepth[time, particle.depth, particle.lat, particle.lon,particle]#Total_depth
-        particle.fact = (1+ssh/td) #VVl conversion factor
+        particle.fact = (1+ssh/td) #VVl conversion factor 
 
-        #Vertical mixing
-        if particle.depth + 0.5/particle.fact > td: #Only calculate gradient of diffusion for particles deeper than 0.5 otherwise OP will look for particles outside the domain raising an error.
+        #Visser non-naive vertical mixing
+        if particle.depth + 0.5/particle.fact > td: #Only calculate gradient of diffusion for particles deeper than 0.5 otherwise OP will look for particles outside the domain.
             Kzdz = 2*(fieldset.vert_eddy_diff[time, particle.depth, particle.lat, particle.lon,particle]-fieldset.vert_eddy_diff[time, particle.depth-0.5/particle.fact, particle.lat, particle.lon,particle]) 
             #backwards difference 
         else: 
@@ -91,7 +91,7 @@ def Stokes_Windage(particle, fieldset, time):
         particle_dlon += us * fieldset.dyn_dt
         particle_dlat += vs * fieldset.dyn_dt
 
-        if particle.depth < 0.1: #Windage
+        if particle.depth < 1e-4: #Windage
             (uwind, vwind) = fieldset.wind[time, 0, particle.lat, particle.lon+360,particle]
             particle_dlon += uwind * 0.03 * fieldset.dyn_dt
             particle_dlat += vwind * 0.03 * fieldset.dyn_dt
@@ -129,18 +129,18 @@ def Biofouling_ws(particle, fieldset, time):
         fe = e**2. * math.exp(3.*math.lgamma(e/2.) - math.lgamma(3.*e/2.)) #gamma == lgamma
 
         r_eq = (((4.*(a+particle.bioth)*(b+particle.bioth)*(c+particle.bioth)*fe)/math.pi) ** (1./3.))/2.
-        r_hb = fieldset.r_hbac #!find representative values
-        r_ph = fieldset.r_phyt #!find representative values
+        r_hb = fieldset.r_hbac # we use Marine Vibrio as reference (most abundant plastisphere)
+        r_ph = fieldset.r_phyt # we use diatoms
 
         deps = max(particle.depth,0.51) #Surface value of Tracer
         t = fieldset.votemper[time, deps, particle.lat, particle.lon] #temperature from SSC
         mu = 4.2844e-5 + 1./(0.157*((t + 64.993)**2)-91.296) #kinematic muosity for Temp of SSC
-        gamma_s = 2. # Shear rate [s-1] #!sensitivity
+        gamma_s = 2. # Shear rate [s-1] #Kooi et al 2017
         coll_eff = 1. #collision efficiency #!sensitivity
 
         # Relative settling velocities [m s-1]
-        vs_hb = math.fabs(particle.ws - fieldset.vs_hbac)#!find representative values
-        vs_ph = math.fabs(particle.ws - fieldset.vs_diat)#!find representative values
+        vs_hb = math.fabs(particle.ws - fieldset.vs_hbac)
+        vs_ph = math.fabs(particle.ws - fieldset.vs_diat)
 
         # collision rate
         D_pl = fieldset.kB * (t + 273.15) / (6. * math.pi * mu * r_eq)
@@ -241,23 +241,7 @@ def Buoyancy(particle, fieldset, time):
             particle_ddepth = - particle.depth 
         else:
             particle_ddepth += dws
-        particle.last_update_dyn = time
-
-def Unbeaching(particle, fieldset, time):
-    '''Resuspension prob'''  
-    if particle.status == 2: #todo if want to increase dt we need to calculate PrUb accordingly
-        if ParcelsRandom.uniform(0., 1.)<fieldset.PrUb:
-            particle.status = 1
-
-def resuspension(particle, fieldset, time):
-    if particle.status == 3 and time - particle.last_update_dyn >= fieldset.dyn_dt:
-        vtau = fieldset.bottom_stress[time, particle.depth, particle.lat, particle.lon, particle]
-        if vtau > particle.vtau_crit:  #todo erode_factor set to 1.0 consider increasing to reduce resuspension
-            particle.status = 1
-            lift = -fieldset.resusp_h * math.log(1. - ParcelsRandom.uniform(0., 1.))   #!sensitivity 0.1, 0.5 and 1 m
-            lift = min(lift, 0.5 * particle.depth)
-            particle_ddepth -= lift/particle.fact        
-        
+        particle.last_update_dyn = time    
 
 def CheckOutOfBounds(particle, fieldset, time):
     if particle.state == StatusCode.ErrorOutOfBounds:
@@ -273,13 +257,34 @@ def KeepInOcean(particle, fieldset, time):
 
 def export(particle,fieldset,time):
     if particle.status==1:
-        Pacific =  -particle.lat*0.84120957 -83.98027258 #Checking if particle gets too close to boundary JdF
-        South = particle.lon*0.35157547 +90.26497859 #Checking southern boundary model
-        if particle.lon<Pacific:
-            particle.status = 5 #Exported to Pacific Ocean
-        if particle.lat<South:
+        Pacific =  -particle.lat*0.84120957 -83.98027258 #Checking W boundary 
+        South = particle.lon*0.35157547 +90.26497859 #Checking S boundary 
+        North = particle.lon*0.35157547 +94.82392885 #Checking N boundary 
+        if particle.lon<Pacific or particle.lat>North:
+            particle.status = 5 #Exported to Pacific Ocean 
+        elif particle.lat<South:
             if particle.depth < 5:
                 particle.status =2 #Beached
             else:
                 particle_dlat += 0.1*particle.dt/fieldset.deg2met 
                 #Northward velocity to avoid particles from getting stuck on the wall only an issue at southernmost cell of SSC
+
+def DeleteInactive(particle, fieldset, time):
+    #This kernel will not run when unbeaching and resuspension are active. Hopefully will reduce computational load.
+    if particle.status > 1:
+        particle.delete() 
+
+def Unbeaching(particle, fieldset, time):
+    '''Resuspension prob'''  
+    if particle.status == 2:
+        if ParcelsRandom.uniform(0., 1.)<fieldset.PrUb:
+            particle.status = 1
+
+def resuspension(particle, fieldset, time):
+    if particle.status == 3 and time - particle.last_update_dyn >= fieldset.dyn_dt:
+        vtau = fieldset.bottom_stress[time, particle.depth, particle.lat, particle.lon, particle]
+        if vtau > particle.vtau_crit:  #! sensitivity consider increasing to reduce resuspension
+            particle.status = 1
+            lift = -fieldset.resusp_h * math.log(1. - ParcelsRandom.uniform(0., 1.))   #!sensitivity 0.1, 0.5 and 1 m
+            lift = min(lift, 0.5 * particle.depth)
+            particle_ddepth -= lift/particle.fact    
