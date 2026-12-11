@@ -1,0 +1,28 @@
+# `reshapr extract` config to resample v202111 hour-average W to day-average
+
+dataset:
+  model profile: SalishSeaCast-202111-salish_narval.yaml
+  time base: hour
+  variables group: w velocity
+
+dask cluster: tcp://127.0.0.1:37383
+
+# Placeholder state/end dates that are overridden by worker's run-date arg
+start date: 2024-01-01
+end date: 2024-12-31
+
+extract variables:
+  - dissipation
+
+resample:
+  time interval: 1D
+  aggregation: mean
+
+extracted dataset:
+  name: SalishSeaCast_1d_grid_W
+  description: Day-averaged dissipation resampled from v202111 SalishSea_1h_*_grid_W.nc
+  use model coords: True
+  deflate: True
+  format: NETCDF4
+  # ddmmmyy/ directory will be appended to dest dir by worker
+  dest dir: /home/jvalenti/scratch/Parcels/forcing/dissipation/

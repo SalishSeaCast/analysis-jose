@@ -27,7 +27,7 @@ particle:
   dd: 0.5 #max depth increase difference from chosen
 
 constants:
-  SI: 1.0e+5 #Supper individual size
+  SI: 1.0e+6 #Supper individual size
   Ub: 171 #unbeaching timescale [days]
   deg2met: 111319.5
   deglatT: 72302 #deglatT == latT*deg2met
@@ -48,6 +48,7 @@ constants:
   vs_diat: 6.5e-6 #sinking velocity diatoms
   resusp_h: 1.0 #mean resuspension height [m]
   wind_draft: 0.03 #% of wind speed
+  shear_ssc : 0.025 #s-1 turbulent shear
 
 cs:
   depth: 40

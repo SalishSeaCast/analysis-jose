@@ -38,6 +38,54 @@ def _morton(ty, tx, bits=16):
         code |= ((ty >> sh) & one) << np.uint64(2 * b + 1)
     return code
 
+from scipy.ndimage import distance_transform_edt
+
+from scipy.ndimage import distance_transform_edt
+
+def make_wet_snapper(lon_t, lat_t, td2d, min_td=5.0, margin=0.5):
+    ny, nx = td2d.shape
+    ok  = np.isfinite(lon_t) & np.isfinite(lat_t) & np.isfinite(td2d)
+    wet = ok & (td2d >= min_td)
+    _, (jw, iw) = distance_transform_edt(~wet, return_indices=True)
+    cos = np.cos(np.deg2rad(np.nanmean(lat_t)))
+    X, Y = lon_t * cos, lat_t
+
+    # local Jacobian of (i, j) -> (x, y) at every node, central differences
+    def cdiff(F, axis):
+        return np.gradient(F, axis=axis)
+    xi, xj = cdiff(X, 1), cdiff(X, 0)       # d x / d i, d x / d j
+    yi, yj = cdiff(Y, 1), cdiff(Y, 0)
+    det = xi * yj - xj * yi
+
+    flat = np.flatnonzero(ok)
+    tree = cKDTree(np.column_stack((X[ok], Y[ok])))
+
+    def index_space_cell(lon, lat):
+        """Cell Parcels' nearest lookup would pick (vectorised)."""
+        px, py = lon * cos, lat
+        _, k = tree.query(np.column_stack((px, py)))
+        j, i = np.unravel_index(flat[k], td2d.shape)
+        for _ in range(2):                                   # 2 passes handle large offsets
+            dx, dy = px - X[j, i], py - Y[j, i]
+            di = ( yj[j, i] * dx - xj[j, i] * dy) / det[j, i]
+            dj = (-yi[j, i] * dx + xi[j, i] * dy) / det[j, i]
+            i = np.clip(i + np.floor(di + 0.5).astype(int), 0, nx - 1)
+            j = np.clip(j + np.floor(dj + 0.5).astype(int), 0, ny - 1)
+        return j, i
+
+    def snap(lon, lat, z):
+        lon = np.array(lon, float); lat = np.array(lat, float); z0 = np.array(z, float)
+        j, i = index_space_cell(lon, lat)
+        land = ~wet[j, i]
+        j2 = np.where(land, jw[j, i], j)
+        i2 = np.where(land, iw[j, i], i)
+        lon = np.where(land, lon_t[j2, i2], lon)      # moved ones sit exactly on a node
+        lat = np.where(land, lat_t[j2, i2], lat)
+        td  = td2d[j2, i2]                            # bed in the column Parcels will use
+        z   = np.minimum(z0, np.maximum(td - margin, 0.0))
+        print(f"{land.sum()} of {len(lon)} snapped, {(z < z0).sum()} depths clamped")
+        return lon, lat, z
+    return snap
 
 def make_chunk_aware_partition(lon_grid, lat_grid, chunksize=None, tile=None,
                                coords_order='lonlat'):
@@ -145,30 +193,30 @@ def build_fieldset(start,duration,cs):
         allow_time_extrapolation=True,
         chunksize=cs
     )
-
-    Kz = Field.from_netcdf(filenames['W'], 'vert_eddy_diff', dimensions['W'],allow_time_extrapolation=True, chunksize=cs)
+    dimensions['Kz'] = {'lon': 'glamf','lat': 'gphif','depth':'depthw', 'time':'time_counter'}
+    Kz = Field.from_netcdf(filenames['W'], 'vert_eddy_diff', dimensions['Kz'],allow_time_extrapolation=True, chunksize=cs,interp_method='linear')
     field_set.add_field(Kz)
 
-    filenames['tracer'] = {'lon': paths['coords'],'lat': paths['coords'],'depth': Tlist[0],'data': Tlist}
-    dimensions['tracer'] = {'lon': 'glamt', 'lat': 'gphit', 'depth': 'deptht','time': 'time_counter'}
+    filenames['tracer'] = {'lon': paths['coords'],'lat': paths['coords'],'depth': Wlist[0],'data': Tlist}
+    dimensions['tracer'] = {'lon': 'glamf', 'lat': 'gphif', 'depth': 'depthw','time': 'time_counter'}
 
-    R = Field.from_netcdf(filenames['tracer'], 'sigma_theta', dimensions['tracer'],allow_time_extrapolation=True, chunksize=cs)
-    T = Field.from_netcdf(filenames['tracer'], 'votemper', dimensions['tracer'],allow_time_extrapolation=True, chunksize=cs)
+    R = Field.from_netcdf(filenames['tracer'], 'sigma_theta', dimensions['tracer'],allow_time_extrapolation=True, chunksize=cs,interp_method='nearest')
+    T = Field.from_netcdf(filenames['tracer'], 'votemper', dimensions['tracer'],allow_time_extrapolation=True, chunksize=cs,interp_method='nearest')
 
     field_set.add_field(R)
     field_set.add_field(T)
 
     #BIOLOGY fields
-    filenames['Biology'] = {'lon': paths['coords'],'lat': paths['coords'],'depth': Blist[0],'data': Blist}
-    filenames['Prod'] = {'lon': paths['coords'],'lat': paths['coords'],'depth': Plist[0],'data': Plist}
-    filenames['Mort'] = {'lon': paths['coords'],'lat': paths['coords'],'depth': Glist[0],'data': Glist}
+    filenames['Biology'] = {'lon': paths['coords'],'lat': paths['coords'],'depth': Wlist[0],'data': Blist}
+    filenames['Prod'] = {'lon': paths['coords'],'lat': paths['coords'],'depth': Wlist[0],'data': Plist}
+    filenames['Mort'] = {'lon': paths['coords'],'lat': paths['coords'],'depth': Wlist[0],'data': Glist}
 
-    PP = Field.from_netcdf(filenames['Prod'], 'PPDIAT', dimensions['tracer'],allow_time_extrapolation=True, chunksize=cs)
-    HBProd = Field.from_netcdf(filenames['Prod'], 'HetHBAC', dimensions['tracer'],allow_time_extrapolation=True, chunksize=cs)
-    Diat_mort = Field.from_netcdf(filenames['Mort'], 'MORTDIAT', dimensions['tracer'],allow_time_extrapolation=True, chunksize=cs)
-    Hbac_mort = Field.from_netcdf(filenames['Mort'], 'MORTHBAC', dimensions['tracer'],allow_time_extrapolation=True, chunksize=cs)
-    Hbac = Field.from_netcdf(filenames['Biology'], 'heterotrophic_bacteria', dimensions['tracer'],allow_time_extrapolation=True, chunksize=cs)
-    Diat = Field.from_netcdf(filenames['Biology'], 'diatoms', dimensions['tracer'],allow_time_extrapolation=True, chunksize=cs)
+    PP = Field.from_netcdf(filenames['Prod'], 'PPDIAT', dimensions['tracer'],allow_time_extrapolation=True, chunksize=cs,interp_method='nearest')
+    HBProd = Field.from_netcdf(filenames['Prod'], 'HetHBAC', dimensions['tracer'],allow_time_extrapolation=True, chunksize=cs,interp_method='nearest')
+    Diat_mort = Field.from_netcdf(filenames['Mort'], 'MORTDIAT', dimensions['tracer'],allow_time_extrapolation=True, chunksize=cs,interp_method='nearest')
+    Hbac_mort = Field.from_netcdf(filenames['Mort'], 'MORTHBAC', dimensions['tracer'],allow_time_extrapolation=True, chunksize=cs,interp_method='nearest')
+    Hbac = Field.from_netcdf(filenames['Biology'], 'heterotrophic_bacteria', dimensions['tracer'],allow_time_extrapolation=True, chunksize=cs,interp_method='nearest')
+    Diat = Field.from_netcdf(filenames['Biology'], 'diatoms', dimensions['tracer'],allow_time_extrapolation=True, chunksize=cs,interp_method='nearest')
 
     field_set.add_field(PP)
     field_set.add_field(HBProd)
@@ -195,17 +243,16 @@ def build_fieldset(start,duration,cs):
     filenames['ssh'] = {'lon': paths['coords'], 'lat': paths['coords'], 'data': Tlist}
 
     #Add Bathymetry 2D field
-    dimensions['flat'] = {'lon': 'glamt', 'lat': 'gphit'}
-    TD = Field.from_netcdf(filenames['totaldepth'], 'totaldepth', dimensions['flat'],allow_time_extrapolation=True, interp_method='nearest')
-    #TD = Field.from_netcdf(filenames['totaldepth'], 'totaldepth', dimensions['flat'],allow_time_extrapolation=True)
+    dimensions['flat'] = {'lon': 'glamf', 'lat': 'gphif'}
+    TD = Field.from_netcdf(filenames['totaldepth'], 'totaldepth', dimensions['flat'],allow_time_extrapolation=True, interp_method="nearest")
     field_set.add_field(TD)
 
     #Add SSH 
-    dimensions['flat_t'] = {'lon': 'glamt', 'lat': 'gphit','time': 'time_counter'}
-    SSH = Field.from_netcdf(filenames['ssh'], 'sossheig', dimensions['flat_t'],allow_time_extrapolation=True)
+    dimensions['flat_t'] = {'lon': 'glamf', 'lat': 'gphif','time': 'time_counter'}
+    SSH = Field.from_netcdf(filenames['ssh'], 'sossheig', dimensions['flat_t'],allow_time_extrapolation=True, interp_method="nearest")
     field_set.add_field(SSH)
 
-    b_stress = Field.from_netcdf(filenames['Biology'], 'bottom_stress', dimensions['flat_t'],allow_time_extrapolation=True)
+    b_stress = Field.from_netcdf(filenames['Biology'], 'bottom_stress', dimensions['flat_t'],allow_time_extrapolation=True, interp_method='nearest')
     field_set.add_field(b_stress)
 
     filenames['wind'] = {'lon': Windlist[0],'lat': Windlist[0],'data': Windlist}
@@ -298,6 +345,12 @@ def mpi_Parcels(config='config.yaml', runtime=None, outputdt=None,
         last_update_dyn = Variable('last_update_dyn', initial=-100.0, to_write=False)
         vtau_crit = Variable('vtau_crit', initial=1.0, to_write=False)
     
+    co = xr.open_dataset(path()['coords'], decode_times=False)
+    lon_t, lat_t = co.glamt.squeeze().values, co.gphit.squeeze().values
+    td2d = xr.open_dataset(path()['mask'])['totaldepth'].squeeze().values
+    snap = make_wet_snapper(lon_t, lat_t, td2d)
+    MP.lon, MP.lat, MP.depth = snap(np.asarray(MP.lon, float), np.asarray(MP.lat, float), np.asarray(MP.depth, float))
+    
     static = xr.Dataset(
     {name: ('release_index', np.asarray(getattr(MP, name), dtype=np.float64))
      for name in ['a', 'b', 'c', 'Vol', 'rho_p', 'SI', 'lon', 'lat', 'depth']}, coords={'release_index': np.arange(len(MP.lat))},
@@ -310,8 +363,6 @@ def mpi_Parcels(config='config.yaml', runtime=None, outputdt=None,
     if seed is not None:
         ParcelsRandom.seed(seed + rank)
 
-    co = xr.open_dataset(path()['coords'], decode_times=False)
-    lon_t, lat_t = co.glamt.squeeze().values, co.gphit.squeeze().values
 
     partition = make_chunk_aware_partition(
         lon_grid=lon_t, lat_grid=lat_t,

@@ -1,8 +1,8 @@
 def vert_mix(particle,fieldset,time):
     """Vertical mixing runs every 5 seconds to solve kzdz"""
     if particle.status==1:
-        ssh = fieldset.sossheig[time, particle.depth, particle.lat, particle.lon,particle] #SSH(t)
-        td = fieldset.totaldepth[time, particle.depth, particle.lat, particle.lon,particle]#Total_depth
+        ssh = fieldset.sossheig[time, 0.0, particle.lat, particle.lon,particle] #SSH(t)
+        td = fieldset.totaldepth[time, 0.0, particle.lat, particle.lon,particle]#Total_depth
         particle.fact = (1+ssh/td) #VVl conversion factor 
 
         #Visser non-naive vertical mixing
@@ -64,15 +64,15 @@ def horz_mix(particle,fieldset,time):
 def LandCheck(particle, fieldset, time):
     """is a land cell"""
     if particle.status == 1 and time - particle.last_update_dyn >= fieldset.dyn_dt:
-        if particle.depth < 5:
-            sbh = fieldset.sigma_theta[time, 0.51, particle.lat + particle_dlat, particle.lon + particle_dlon, particle]
-            if sbh == 0.0:
+        td_next = fieldset.totaldepth[time, 0.0, particle.lat+ particle_dlat, particle.lon + particle_dlon,particle]#Total_depth
+        deps = max(0.51,particle.depth) #Surface value of Tracer safed
+        sbh = fieldset.sigma_theta[time, deps, particle.lat + particle_dlat, particle.lon + particle_dlon, particle]
+        if sbh == 0.0:
+            if particle.depth < 5: 
                 particle_dlon = 0.0
                 particle_dlat = 0.0
                 particle.status = 2          # beached, stay in place.
-        else:
-            sbh = fieldset.sigma_theta[time, particle.depth, particle.lat + particle_dlat, particle.lon + particle_dlon, particle]
-            if sbh == 0.0:
+            else:
                 particle_dlon = 0.0          # wall: stay in place.
                 particle_dlat = 0.0
         
@@ -99,12 +99,12 @@ def Stokes_Windage(particle, fieldset, time):
 
 def Biofouling_ws(particle, fieldset, time):
     if particle.status == 1 and time - particle.last_update_biol >= fieldset.biol_dt:
-        HBAC = fieldset.heterotrophic_bacteria[time, particle.depth, particle.lat, particle.lon, particle]
-        PHYT = fieldset.diatoms[time, particle.depth, particle.lat, particle.lon, particle]
-        BP = fieldset.HetHBAC[time, particle.depth, particle.lat, particle.lon, particle]
-        PP = fieldset.PPDIAT[time, particle.depth, particle.lat, particle.lon, particle]
-        M_hbac = fieldset.MORTHBAC[time, particle.depth, particle.lat, particle.lon, particle]
-        M_ph = fieldset.MORTDIAT[time, particle.depth, particle.lat, particle.lon, particle]
+        HBAC = fieldset.heterotrophic_bacteria[time, deps, particle.lat, particle.lon, particle]
+        PHYT = fieldset.diatoms[time, deps, particle.lat, particle.lon, particle]
+        BP = fieldset.HetHBAC[time, deps, particle.lat, particle.lon, particle]
+        PP = fieldset.PPDIAT[time, deps, particle.lat, particle.lon, particle]
+        M_hbac = fieldset.MORTHBAC[time, deps, particle.lat, particle.lon, particle]
+        M_ph = fieldset.MORTDIAT[time, deps, particle.lat, particle.lon, particle]
 
         growth_hb = 0.0
         growth_ph = 0.0
@@ -132,11 +132,10 @@ def Biofouling_ws(particle, fieldset, time):
         r_hb = fieldset.r_hbac # we use Marine Vibrio as reference (most abundant plastisphere)
         r_ph = fieldset.r_phyt # we use diatoms
 
-        deps = max(particle.depth,0.51) #Surface value of Tracer
         t = fieldset.votemper[time, deps, particle.lat, particle.lon] #temperature from SSC
         mu = 4.2844e-5 + 1./(0.157*((t + 64.993)**2)-91.296) #kinematic muosity for Temp of SSC
-        gamma_s = 2. # Shear rate [s-1] #Kooi et al 2017
-        coll_eff = 1. #collision efficiency #!sensitivity
+        gamma_s = 0.025 # Shear rate [s-1] #not using Kooi et al 2017 we are using our model median turbulent shear
+        coll_eff = 1. #collision efficiency #Value used by Reint and Kooi #todo sensitivity?
 
         # Relative settling velocities [m s-1]
         vs_hb = math.fabs(particle.ws - fieldset.vs_hbac)
@@ -161,7 +160,7 @@ def Biofouling_ws(particle, fieldset, time):
         R_coll_ph = beta_ph * C_ph * coll_eff 
 
         # Detachment [cells s-1]
-        detachment_hb = 0. #!sensitivity
+        detachment_hb = 0. #todo sensitivity?
         detachment_ph = 0.
 
         # Update attached populations
@@ -233,7 +232,7 @@ def Buoyancy(particle, fieldset, time):
         if particle.depth + dws + particle_ddepth > td:
             particle_ddepth = td-particle.depth #particle reaches the bottom 
             if particle.ws > 0:   # only sinking particles can settle into the sediment
-                vtau = fieldset.bottom_stress[time,particle.depth, particle.lat, particle.lon,particle]
+                vtau = fieldset.bottom_stress[time,0.0, particle.lat, particle.lon,particle]
                 if vtau <= particle.vtau_crit: #Assess critical shear here to avoid sedimentation
                     particle.status = 3 #Trap particle in sediment
 
@@ -282,7 +281,7 @@ def Unbeaching(particle, fieldset, time):
 
 def resuspension(particle, fieldset, time):
     if particle.status == 3 and time - particle.last_update_dyn >= fieldset.dyn_dt:
-        vtau = fieldset.bottom_stress[time, particle.depth, particle.lat, particle.lon, particle]
+        vtau = fieldset.bottom_stress[time, 0.0, particle.lat, particle.lon, particle]
         if vtau > particle.vtau_crit:  #! sensitivity consider increasing to reduce resuspension
             particle.status = 1
             lift = -fieldset.resusp_h * math.log(1. - ParcelsRandom.uniform(0., 1.))   #!sensitivity 0.1, 0.5 and 1 m
